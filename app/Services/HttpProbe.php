@@ -6,12 +6,15 @@ namespace App\Services;
 
 use App\Enums\HttpMethod;
 use App\Models\Service;
+use App\Services\Probing\ProbeTargetRefused;
+use App\Services\Probing\ProbeTargets;
 use App\ValueObjects\ProbeResult;
 use GuzzleHttp\TransferStats;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
+use Psr\Http\Message\UriInterface;
 use Throwable;
 
 class HttpProbe
@@ -38,6 +41,8 @@ class HttpProbe
     public const DEFAULT_CONCURRENCY = 3;
 
     public const USER_AGENT = 'ThijssenStatus/1.0 (uptime monitor)';
+
+    public function __construct(private readonly ProbeTargets $targets) {}
 
     /**
      * Probe every service, a few at a time.
@@ -79,14 +84,33 @@ class HttpProbe
     private function probeChunk(Collection $services): array
     {
         $timings = new ProbeTimings;
+        $refused = [];
+        $targets = [];
+
+        foreach ($services as $service) {
+            try {
+                $targets[$service->id] = $this->targets->for($service->url);
+            } catch (ProbeTargetRefused $exception) {
+                $refused[$service->id] = $exception;
+            }
+        }
 
         $responses = Http::pool(fn (Pool $pool): array => $services
-            ->map(function (Service $service) use ($pool, $timings) {
+            ->filter(fn (Service $service): bool => isset($targets[$service->id]))
+            ->map(function (Service $service) use ($pool, $timings, $targets) {
                 $request = $pool
                     ->as((string) $service->id)
                     ->timeout($service->timeout_seconds)
                     ->withHeaders($this->headersFor($service))
                     ->withOptions([
+                        'curl' => $targets[$service->id]->curlOptions(),
+                        // Every hop is checked before it is requested, so a public URL
+                        // cannot redirect the probe onto the box's own network.
+                        'allow_redirects' => [
+                            'on_redirect' => function (mixed $request, mixed $response, UriInterface $uri): void {
+                                $this->targets->for((string) $uri);
+                            },
+                        ],
                         // Summed, not replaced: this fires once per hop, and three of the
                         // production services redirect to a login page (STAT-30).
                         'on_stats' => function (TransferStats $stats) use ($timings, $service): void {
@@ -104,7 +128,7 @@ class HttpProbe
         $results = [];
 
         foreach ($services as $service) {
-            $response = $responses[(string) $service->id] ?? null;
+            $response = $refused[$service->id] ?? $responses[(string) $service->id] ?? null;
             $results[$service->id] = $this->toResult($response, $timings->secondsFor($service->id), $service);
         }
 

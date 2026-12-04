@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\User;
+use App\Services\Probing\HostResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
@@ -31,6 +32,9 @@ pest()->extend(TestCase::class)
         // A request with no matching fake otherwise escapes to the real network,
         // which silently turns a broken fake into a passing-looking test.
         Http::preventStrayRequests();
+
+        // Service URLs in tests are made-up .test hosts, which must not hit real DNS.
+        fakeResolver();
     })
     ->in('Feature');
 
@@ -70,6 +74,27 @@ function something()
 | Helpers
 |--------------------------------------------------------------------------
 */
+
+/**
+ * Resolves every host to a public address unless the map says otherwise.
+ *
+ * @param  array<string, list<string>>  $map
+ */
+function fakeResolver(array $map = []): void
+{
+    app()->instance(HostResolver::class, new class($map) implements HostResolver
+    {
+        /**
+         * @param  array<string, list<string>>  $map
+         */
+        public function __construct(private readonly array $map) {}
+
+        public function resolve(string $host): array
+        {
+            return $this->map[$host] ?? ['93.184.215.14'];
+        }
+    });
+}
 
 /**
  * A complete, valid service payload. Shared because several suites post services and
