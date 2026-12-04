@@ -12,7 +12,7 @@ use App\Models\Service;
 use App\Models\User;
 use App\Notifications\IncidentStatusChanged;
 use App\Services\IncidentWebhook;
-use Illuminate\Support\Facades\Notification;
+use Throwable;
 
 class EvaluateIncident
 {
@@ -97,18 +97,25 @@ class EvaluateIncident
      */
     private function announce(Incident $incident, IncidentChange $change): void
     {
+        // Same three transitions, so the webhook inherits the dedupe rather than
+        // reimplementing it (STAT-35). First, so a stalled mail server cannot delay it.
+        app(IncidentWebhook::class)->send($incident, $change);
+
         // Opted-in users only, not User::all() (STAT-24). Since STAT-7 users are ID SSO
         // shadow copies created on first login, so mailing everyone meant anyone who ever
         // signed in silently started receiving every outage email with no way out.
         // Narrowed again per service in STAT-42, which leaves the un-narrowed case alone.
-        Notification::send(
-            User::query()->wantsIncidentMail()->subscribedTo($incident->service)->get(),
-            new IncidentStatusChanged($incident, $change),
-        );
+        $recipients = User::query()->wantsIncidentMail()->subscribedTo($incident->service)->get();
 
-        // Same three transitions, so the webhook inherits the dedupe rather than
-        // reimplementing it (STAT-35).
-        app(IncidentWebhook::class)->send($incident, $change);
+        foreach ($recipients as $recipient) {
+            try {
+                $recipient->notify(new IncidentStatusChanged($incident, $change));
+            } catch (Throwable $exception) {
+                // The incident row is already saved and this transition never comes back,
+                // so one rejected recipient must not cost the others their mail (STAT-63).
+                report($exception);
+            }
+        }
     }
 
     /**
