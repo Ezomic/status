@@ -11,7 +11,13 @@ use App\Models\Service;
 use App\Models\User;
 use App\Notifications\IncidentStatusChanged;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Symfony\Component\Mailer\Exception\TransportException;
+use Symfony\Component\Mailer\SentMessage;
+use Symfony\Component\Mailer\Transport\AbstractTransport;
 
 /**
  * Feed a service a sequence of check states, evaluating after each one, exactly as the
@@ -287,6 +293,69 @@ it('reports how long the service was down in the recovery mail', function () {
         ->first(fn (string $subject): bool => str_contains($subject, 'Resolved'));
 
     expect($resolved)->toContain('is back up');
+});
+
+/**
+ * A mailer that rejects one address and delivers the rest, like an SMTP server refusing
+ * a recipient, so the real notification and mail pipeline is what fails.
+ *
+ * @return ArrayObject<int, string> addresses that were delivered to
+ */
+function rejectMailTo(string $rejected): ArrayObject
+{
+    $delivered = new ArrayObject;
+
+    Mail::extend('rejecting', fn () => new class($rejected, $delivered) extends AbstractTransport
+    {
+        /** @param ArrayObject<int, string> $delivered */
+        public function __construct(private readonly string $rejected, private readonly ArrayObject $delivered)
+        {
+            parent::__construct();
+        }
+
+        protected function doSend(SentMessage $message): void
+        {
+            foreach ($message->getEnvelope()->getRecipients() as $recipient) {
+                if ($recipient->getAddress() === $this->rejected) {
+                    throw new TransportException("550 Mailbox unavailable: {$this->rejected}");
+                }
+
+                $this->delivered->append($recipient->getAddress());
+            }
+        }
+
+        public function __toString(): string
+        {
+            return 'rejecting://';
+        }
+    });
+
+    config()->set('mail.mailers.rejecting', ['transport' => 'rejecting']);
+    config()->set('mail.default', 'rejecting');
+
+    return $delivered;
+}
+
+it('still posts the webhook and mails everyone else when one recipient is rejected', function () {
+    config()->set('services.monitor.incident_webhook_url', 'https://chat.example/hooks/abc');
+    Http::fake(['*' => Http::response('', 200)]);
+    Exceptions::fake();
+
+    User::factory()->create(['wants_incident_mail' => true, 'email' => 'bounce@example.com']);
+    User::factory()->create(['wants_incident_mail' => true, 'email' => 'ada@example.com']);
+    $delivered = rejectMailTo('bounce@example.com');
+
+    play($this->service, [ServiceState::Down, ServiceState::Down]);
+
+    expect(Incident::count())->toBe(1)
+        ->and($delivered->getArrayCopy())->toBe(['ada@example.com']);
+
+    Http::assertSentCount(1);
+    Exceptions::assertReported(TransportException::class);
+});
+
+it('sets a timeout on the SMTP mailer so a stalled server cannot hold up the run', function () {
+    expect(config('mail.mailers.smtp.timeout'))->toBe(10);
 });
 
 /*
