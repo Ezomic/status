@@ -279,7 +279,7 @@ it('does not fall over on a nonsense month parameter', function () {
 });
 
 it('accepts an uptime target through the service form', function () {
-    $this->actingAs(User::factory()->create())
+    $this->actingAs(User::factory()->admin()->create())
         ->post(route('services.store'), validPayload(['uptime_target' => 99.5]))
         ->assertSessionHasNoErrors();
 
@@ -287,7 +287,7 @@ it('accepts an uptime target through the service form', function () {
 });
 
 it('rejects an uptime target above a hundred percent', function () {
-    $this->actingAs(User::factory()->create())
+    $this->actingAs(User::factory()->admin()->create())
         ->post(route('services.store'), validPayload(['uptime_target' => 101]))
         ->assertSessionHasErrors('uptime_target');
 });

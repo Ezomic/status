@@ -17,7 +17,7 @@ use Inertia\Testing\AssertableInertia;
 beforeEach(function (): void {
     Cache::flush();
     Notification::fake();
-    $this->user = User::factory()->create(['wants_incident_mail' => true]);
+    $this->user = User::factory()->admin()->create(['wants_incident_mail' => true]);
     $this->service = Service::factory()->create(['name' => 'Zero']);
 });
 

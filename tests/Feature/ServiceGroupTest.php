@@ -11,7 +11,7 @@ use Inertia\Testing\AssertableInertia;
 
 beforeEach(function (): void {
     Cache::flush();
-    $this->user = User::factory()->create();
+    $this->user = User::factory()->admin()->create();
 });
 
 function grouped(?string $group, string $name): Service

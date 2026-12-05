@@ -21,6 +21,7 @@ use Laravel\Sanctum\PersonalAccessToken;
  * @property string $email
  * @property Carbon|null $email_verified_at
  * @property bool $wants_incident_mail
+ * @property bool $is_admin
  * @property-read Collection<int, PersonalAccessToken> $tokens
  * @property string|null $idp_id
  * @property Carbon|null $sso_logged_out_at
@@ -92,6 +93,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'sso_logged_out_at' => 'datetime',
             'wants_incident_mail' => 'boolean',
+            'is_admin' => 'boolean',
         ];
     }
 }
