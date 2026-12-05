@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace App\Http\Requests;
 
 use App\Enums\HttpMethod;
+use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class ServiceRequest extends FormRequest
 {
+    /** An RFC 9110 token, the only thing a header name may be. */
+    private const HEADER_NAME = "/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/";
+
     /** @return array<string, mixed> */
     public function rules(): array
     {
@@ -32,8 +36,22 @@ class ServiceRequest extends FormRequest
                 'max:255',
                 Rule::prohibitedIf(fn (): bool => $this->input('http_method') === HttpMethod::Head->value),
             ],
-            'headers' => ['nullable', 'array'],
-            'headers.*' => ['nullable', 'string', 'max:1000'],
+            // Names and values Guzzle would refuse to send are refused here instead: a
+            // request that cannot be built fails its check every minute (STAT-67).
+            'headers' => [
+                'nullable',
+                'array',
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    foreach (array_keys(is_array($value) ? $value : []) as $name) {
+                        if (preg_match(self::HEADER_NAME, (string) $name) !== 1) {
+                            $fail('Header names may only contain letters, digits and !#$%&\'*+-.^_`|~.');
+
+                            return;
+                        }
+                    }
+                },
+            ],
+            'headers.*' => ['nullable', 'string', 'max:1000', 'not_regex:/[\x00-\x08\x0A-\x1F\x7F]/'],
             'interval_seconds' => ['required', 'integer', 'min:30', 'max:86400'],
             'timeout_seconds' => ['required', 'integer', 'min:1', 'max:60'],
             'degraded_threshold_ms' => ['required', 'integer', 'min:1', 'max:60000'],
@@ -49,6 +67,7 @@ class ServiceRequest extends FormRequest
             'url.url' => 'Enter a full address including http:// or https://.',
             'interval_seconds.min' => 'Check no more often than once every 30 seconds.',
             'timeout_seconds.max' => 'A timeout over 60 seconds would outlast the check itself.',
+            'headers.*.not_regex' => 'Header values cannot contain line breaks or other control characters.',
             'expected_body.prohibited' => 'A HEAD request has no body to match. Use GET, or clear the expected content.',
         ];
     }

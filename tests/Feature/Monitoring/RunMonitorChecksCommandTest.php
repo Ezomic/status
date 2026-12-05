@@ -29,6 +29,18 @@ it('checks a service that has never been checked', function () {
     expect($service->checks()->count())->toBe(1);
 });
 
+it('still checks every other service when one has a header that cannot be sent', function () {
+    fakeAllUp();
+
+    $broken = Service::factory()->create(['headers' => ["X-Token\n" => 'x']]);
+    $fine = Service::factory()->create();
+
+    $this->artisan('monitor:run')->assertSuccessful();
+
+    expect($fine->checks()->sole()->state)->toBe(ServiceState::Up)
+        ->and($broken->checks()->sole()->state)->toBe(ServiceState::Down);
+});
+
 it('skips a service whose interval has not elapsed', function () {
     fakeAllUp();
 
