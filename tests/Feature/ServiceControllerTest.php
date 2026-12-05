@@ -11,7 +11,7 @@ use Carbon\CarbonImmutable;
 use Inertia\Testing\AssertableInertia;
 
 beforeEach(function () {
-    $this->user = User::factory()->create();
+    $this->user = User::factory()->admin()->create();
 });
 
 it('lists services alphabetically with their current state', function () {
