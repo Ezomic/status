@@ -16,25 +16,25 @@ use Illuminate\Support\Facades\Http;
  * Each hop sleeps 200ms, so the whole chain is about 400ms and the old behaviour of
  * keeping the last hop would record about 200ms.
  */
-function startRedirectServer(): array
+function startRedirectServer(string $location = '/landed'): array
 {
     $socket = socket_create_listen(0);
     socket_getsockname($socket, $address, $port);
     socket_close($socket);
 
     $router = sys_get_temp_dir().'/status-redirect-'.$port.'.php';
-    file_put_contents($router, <<<'PHP'
+    file_put_contents($router, str_replace('LOCATION', $location, <<<'PHP'
         <?php
         usleep(200_000);
 
         if (parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) === '/') {
-            header('Location: /landed', true, 302);
+            header('Location: LOCATION', true, 302);
 
             return;
         }
 
         echo 'ok';
-        PHP);
+        PHP));
 
     $process = proc_open(
         [PHP_BINARY, '-S', "127.0.0.1:{$port}", $router],
@@ -62,6 +62,13 @@ function startRedirectServer(): array
     return [$process, $router, null];
 }
 
+function allowLocalServer(string $url): void
+{
+    config(['services.monitor.allowed_private_targets' => [
+        parse_url($url, PHP_URL_HOST).':'.parse_url($url, PHP_URL_PORT),
+    ]]);
+}
+
 function stopRedirectServer(mixed $process, string $router): void
 {
     if (is_resource($process)) {
@@ -84,6 +91,7 @@ it('records the whole redirect chain, not just the last hop', function () {
     // Narrowed to this server rather than switched off: every other suite keeps the
     // guard that stops a missed fake escaping to the real network.
     Http::allowStrayRequests([$url.'*']);
+    allowLocalServer($url);
 
     $service = Service::factory()->create(['url' => $url, 'timeout_seconds' => 10]);
 
@@ -95,4 +103,27 @@ it('records the whole redirect chain, not just the last hop', function () {
     // was counted, which is the bug: Billr recorded 488ms against a 6.48s curl -L.
     expect($result->statusCode)->toBe(200)
         ->and($result->responseTimeMs)->toBeGreaterThan(350);
+});
+
+it('refuses a redirect onto a private address before following it', function () {
+    [$process, $router, $url] = startRedirectServer('http://169.254.169.254/latest/meta-data/');
+
+    if ($url === null) {
+        stopRedirectServer($process, $router);
+
+        $this->markTestSkipped('Could not start a local HTTP server.');
+    }
+
+    Http::allowStrayRequests([$url.'*']);
+    allowLocalServer($url);
+
+    $service = Service::factory()->create(['url' => $url, 'timeout_seconds' => 10]);
+
+    $result = app(HttpProbe::class)->probe($service);
+
+    stopRedirectServer($process, $router);
+
+    // A followed hop would have hit the stray-request guard instead, with another message.
+    expect($result->statusCode)->toBeNull()
+        ->and($result->error)->toBe('Refused: host resolves to a private or reserved address');
 });

@@ -50,6 +50,13 @@ return [
 
         // Receives incident and certificate alerts (STAT-35, STAT-38). Unset = no POST.
         'incident_webhook_url' => env('MONITOR_INCIDENT_WEBHOOK_URL'),
+
+        // host:port pairs that may be probed even though they resolve to a loopback, private
+        // or reserved address (STAT-62). Everything else on those ranges is refused.
+        'allowed_private_targets' => array_values(array_filter(array_map(
+            trim(...),
+            explode(',', (string) env('MONITOR_ALLOWED_PRIVATE_TARGETS', '')),
+        ))),
     ],
 
     'status_endpoint' => [

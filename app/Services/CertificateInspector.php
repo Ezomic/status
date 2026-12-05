@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Models\Service;
+use App\Services\Probing\ProbeTarget;
+use App\Services\Probing\ProbeTargetRefused;
+use App\Services\Probing\ProbeTargets;
 use Carbon\CarbonImmutable;
 use OpenSSLCertificate;
 
@@ -12,6 +15,8 @@ class CertificateInspector
 {
     /** certbot renews at 30 days, so anything under that means a renewal did not happen. */
     public const WARN_WITHIN_DAYS = 30;
+
+    public function __construct(private readonly ProbeTargets $targets) {}
 
     /**
      * When the service's TLS certificate expires, or null if it cannot be established.
@@ -29,7 +34,13 @@ class CertificateInspector
             return null;
         }
 
-        $certificate = $this->fetchCertificate($host, $service->tlsPort(), $service->timeout_seconds);
+        try {
+            $target = $this->targets->for($service->url);
+        } catch (ProbeTargetRefused) {
+            return null;
+        }
+
+        $certificate = $this->fetchCertificate($host, $target, $service->timeout_seconds);
 
         if ($certificate === null) {
             return null;
@@ -59,7 +70,7 @@ class CertificateInspector
         return CarbonImmutable::createFromTimestampUTC($validTo);
     }
 
-    private function fetchCertificate(string $host, int $port, int $timeout): ?OpenSSLCertificate
+    private function fetchCertificate(string $host, ProbeTarget $target, int $timeout): ?OpenSSLCertificate
     {
         $context = stream_context_create([
             'ssl' => [
@@ -75,7 +86,7 @@ class CertificateInspector
         ]);
 
         $client = @stream_socket_client(
-            "ssl://{$host}:{$port}",
+            "ssl://{$target->socketAddress()}",
             $errorCode,
             $errorMessage,
             $timeout,
