@@ -23,7 +23,7 @@ function startRedirectServer(string $location = '/landed'): array
     socket_close($socket);
 
     $router = sys_get_temp_dir().'/status-redirect-'.$port.'.php';
-    file_put_contents($router, str_replace('LOCATION', $location, <<<'PHP'
+    file_put_contents($router, str_replace('LOCATION', str_replace('{port}', (string) $port, $location), <<<'PHP'
         <?php
         usleep(200_000);
 
@@ -124,6 +124,86 @@ it('refuses a redirect onto a private address before following it', function () 
     stopRedirectServer($process, $router);
 
     // A followed hop would have hit the stray-request guard instead, with another message.
+    expect($result->statusCode)->toBeNull()
+        ->and($result->error)->toBe('Refused: host resolves to a private or reserved address');
+});
+
+/*
+ * Both of these resolve a made-up name through the fake resolver only. curl cannot resolve
+ * it itself, so a hop reaches the server only when it is pinned to the address that was
+ * checked, which is what stops a name answering public to the check and private to curl.
+ */
+it('pins a redirect to another host to the address that was checked', function () {
+    [$process, $router, $url] = startRedirectServer('http://hop.test:{port}/landed');
+
+    if ($url === null) {
+        stopRedirectServer($process, $router);
+
+        $this->markTestSkipped('Could not start a local HTTP server.');
+    }
+
+    $port = parse_url($url, PHP_URL_PORT);
+    fakeResolver(['hop.test' => ['127.0.0.1']]);
+    config(['services.monitor.allowed_private_targets' => ["127.0.0.1:{$port}", "hop.test:{$port}"]]);
+    Http::allowStrayRequests([$url.'*', "http://hop.test:{$port}/*"]);
+
+    $service = Service::factory()->create(['url' => $url, 'timeout_seconds' => 10]);
+
+    $result = app(HttpProbe::class)->probe($service);
+
+    stopRedirectServer($process, $router);
+
+    expect($result->error)->toBeNull()
+        ->and($result->statusCode)->toBe(200);
+});
+
+it('pins a redirect to the same host on another port', function () {
+    [$landing, $landingRouter, $landingUrl] = startRedirectServer();
+    $landingPort = $landingUrl === null ? 0 : parse_url($landingUrl, PHP_URL_PORT);
+    [$process, $router, $url] = startRedirectServer("http://probe.test:{$landingPort}/landed");
+
+    if ($url === null || $landingUrl === null) {
+        stopRedirectServer($process, $router);
+        stopRedirectServer($landing, $landingRouter);
+
+        $this->markTestSkipped('Could not start a local HTTP server.');
+    }
+
+    $port = parse_url($url, PHP_URL_PORT);
+    fakeResolver(['probe.test' => ['127.0.0.1']]);
+    config(['services.monitor.allowed_private_targets' => ["probe.test:{$port}", "probe.test:{$landingPort}"]]);
+    Http::allowStrayRequests(["http://probe.test:{$port}/*", "http://probe.test:{$landingPort}/*"]);
+
+    $service = Service::factory()->create(['url' => "http://probe.test:{$port}/", 'timeout_seconds' => 10]);
+
+    $result = app(HttpProbe::class)->probe($service);
+
+    stopRedirectServer($process, $router);
+    stopRedirectServer($landing, $landingRouter);
+
+    expect($result->error)->toBeNull()
+        ->and($result->statusCode)->toBe(200);
+});
+
+it('refuses a hop whose name resolves to a private address', function () {
+    [$process, $router, $url] = startRedirectServer('http://rebind.test:{port}/landed');
+
+    if ($url === null) {
+        stopRedirectServer($process, $router);
+
+        $this->markTestSkipped('Could not start a local HTTP server.');
+    }
+
+    fakeResolver(['rebind.test' => ['127.0.0.1']]);
+    Http::allowStrayRequests([$url.'*']);
+    allowLocalServer($url);
+
+    $service = Service::factory()->create(['url' => $url, 'timeout_seconds' => 10]);
+
+    $result = app(HttpProbe::class)->probe($service);
+
+    stopRedirectServer($process, $router);
+
     expect($result->statusCode)->toBeNull()
         ->and($result->error)->toBe('Refused: host resolves to a private or reserved address');
 });
