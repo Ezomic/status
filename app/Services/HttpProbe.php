@@ -73,10 +73,39 @@ class HttpProbe
     }
 
     /**
+     * A request Guzzle refuses to build (an invalid header, say) throws for the whole pool,
+     * so the chunk is retried one service at a time and only that service fails (STAT-67).
+     *
      * @param  Collection<int, Service>  $services
      * @return array<int, ProbeResult>
      */
     private function probeChunk(Collection $services): array
+    {
+        try {
+            return $this->poolChunk($services);
+        } catch (Throwable $exception) {
+            $results = [];
+
+            if ($services->count() === 1) {
+                $service = $services->sole();
+                $results[$service->id] = new ProbeResult(null, 0, $this->message($exception));
+
+                return $results;
+            }
+
+            foreach ($services as $service) {
+                $results += $this->probeChunk(collect([$service]));
+            }
+
+            return $results;
+        }
+    }
+
+    /**
+     * @param  Collection<int, Service>  $services
+     * @return array<int, ProbeResult>
+     */
+    private function poolChunk(Collection $services): array
     {
         $timings = new ProbeTimings;
 

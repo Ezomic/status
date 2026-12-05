@@ -47,6 +47,44 @@ it('sends configured headers', function () {
         && $request->hasHeader('Accept', 'application/json'));
 });
 
+it('refuses a header name that is not a token', function (string $name) {
+    $this->actingAs($this->user)
+        ->post(route('services.store'), validPayload(['headers' => [$name => 'x']]))
+        ->assertSessionHasErrors('headers');
+
+    expect(Service::count())->toBe(0);
+})->with(['Bad Name', 'X-Token:', "X-\nInjected", 'Ünicode']);
+
+it('refuses a header value with a line break or control character', function (string $value) {
+    $this->actingAs($this->user)
+        ->post(route('services.store'), validPayload(['headers' => ['X-Token' => $value]]))
+        ->assertSessionHasErrors('headers.X-Token');
+
+    expect(Service::count())->toBe(0);
+})->with(["a\r\nX-Injected: 1", "a\nb", "a\0b", "a\x01b"]);
+
+it('accepts ordinary header names and values', function () {
+    $this->actingAs($this->user)
+        ->post(route('services.store'), validPayload(['headers' => ['X-Health-Token' => "secret\twith tab", 'Accept' => 'application/json']]))
+        ->assertSessionHasNoErrors();
+
+    expect(Service::sole()->headers)->toBe(['X-Health-Token' => "secret\twith tab", 'Accept' => 'application/json']);
+});
+
+it('fails only the service whose request cannot be built, not the rest of its chunk', function () {
+    Http::fake(['*' => Http::response('ok', 200)]);
+    $broken = Service::factory()->create(['headers' => ['Bad Name' => 'x']]);
+    $fine = Service::factory()->count(2)->create();
+
+    $results = app(HttpProbe::class)->probeMany(Service::query()->orderBy('id')->get());
+
+    expect($results)->toHaveCount(3)
+        ->and($results[$broken->id]->statusCode)->toBeNull()
+        ->and($results[$broken->id]->error)->toContain('header name')
+        ->and($results[$fine[0]->id]->statusCode)->toBe(200)
+        ->and($results[$fine[1]->id]->statusCode)->toBe(200);
+});
+
 it('identifies itself as a monitor', function () {
     Http::fake(['*' => Http::response('ok', 200)]);
 
