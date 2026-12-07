@@ -29,6 +29,7 @@ class ServiceSeeder extends Seeder
         ['name' => 'Chronos', 'url' => 'https://chronos.thijssensoftware.nl'],
         ['name' => 'OB Weekregistratie', 'url' => 'https://obw.thijssensoftware.nl'],
         ['name' => 'Tempo', 'url' => 'https://tempo.thijssensoftware.nl', 'is_public' => true],
+        ['name' => 'Vault', 'url' => 'https://vault.thijssensoftware.nl/alive', 'is_public' => false],
         // Tempo's Garmin sidecar fails independently of the web app: when it stops,
         // tempo.thijssensoftware.nl keeps answering 200 while every sync fails. It is
         // bound to loopback by design, so this is only reachable from the droplet and
