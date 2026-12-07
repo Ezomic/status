@@ -32,6 +32,16 @@ it('seeds the Garmin sidecar as a non-public loopback check', function () {
         ->and($sidecar->is_active)->toBeTrue();
 });
 
+it('seeds the password vault as a non-public check', function () {
+    seedServices();
+
+    $vault = Service::query()->where('url', 'https://vault.thijssensoftware.nl/alive')->sole();
+
+    expect($vault->name)->toBe('Vault')
+        ->and($vault->is_public)->toBeFalse()
+        ->and($vault->is_active)->toBeTrue();
+});
+
 it('is idempotent, so re-seeding does not duplicate services', function () {
     seedServices();
     $first = Service::query()->count();
