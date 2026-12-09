@@ -6,12 +6,18 @@ namespace App\Services;
 
 use App\Enums\HttpMethod;
 use App\Models\Service;
+use App\Services\Probing\ProbeTargetRefused;
+use App\Services\Probing\ProbeTargets;
 use App\ValueObjects\ProbeResult;
+use Closure;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\TransferStats;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
+use Psr\Http\Message\RequestInterface;
 use Throwable;
 
 class HttpProbe
@@ -38,6 +44,8 @@ class HttpProbe
     public const DEFAULT_CONCURRENCY = 3;
 
     public const USER_AGENT = 'ThijssenStatus/1.0 (uptime monitor)';
+
+    public function __construct(private readonly ProbeTargets $targets) {}
 
     /**
      * Probe every service, a few at a time.
@@ -108,13 +116,25 @@ class HttpProbe
     private function poolChunk(Collection $services): array
     {
         $timings = new ProbeTimings;
+        $refused = [];
+        $targets = [];
+
+        foreach ($services as $service) {
+            try {
+                $targets[$service->id] = $this->targets->for($service->url);
+            } catch (ProbeTargetRefused $exception) {
+                $refused[$service->id] = $exception;
+            }
+        }
 
         $responses = Http::pool(fn (Pool $pool): array => $services
+            ->filter(fn (Service $service): bool => isset($targets[$service->id]))
             ->map(function (Service $service) use ($pool, $timings) {
                 $request = $pool
                     ->as((string) $service->id)
                     ->timeout($service->timeout_seconds)
                     ->withHeaders($this->headersFor($service))
+                    ->withMiddleware($this->pinEveryHop())
                     ->withOptions([
                         // Summed, not replaced: this fires once per hop, and three of the
                         // production services redirect to a login page (STAT-30).
@@ -133,11 +153,41 @@ class HttpProbe
         $results = [];
 
         foreach ($services as $service) {
-            $response = $responses[(string) $service->id] ?? null;
+            $response = $refused[$service->id] ?? $responses[(string) $service->id] ?? null;
             $results[$service->id] = $this->toResult($response, $timings->secondsFor($service->id), $service);
         }
 
         return $results;
+    }
+
+    /**
+     * Sits below Guzzle's redirect handling, so it runs for the first request and again for
+     * every hop: each one is checked and its connection pinned to the address that passed.
+     * Checking a hop without pinning it would let curl resolve the new host or port again
+     * after the check, and a zero-TTL name could answer public then private (STAT-66).
+     */
+    private function pinEveryHop(): Closure
+    {
+        return fn (callable $handler): Closure => fn (RequestInterface $request, array $options): PromiseInterface => $this->sendPinned($handler, $request, $options);
+    }
+
+    /**
+     * @param  callable(RequestInterface, array<mixed>): PromiseInterface  $handler
+     * @param  array<mixed>  $options
+     */
+    private function sendPinned(callable $handler, RequestInterface $request, array $options): PromiseInterface
+    {
+        try {
+            $target = $this->targets->for((string) $request->getUri());
+        } catch (ProbeTargetRefused $exception) {
+            return Create::rejectionFor($exception);
+        }
+
+        $curl = is_array($options['curl'] ?? null) ? $options['curl'] : [];
+        unset($curl[CURLOPT_RESOLVE]);
+        $options['curl'] = $target->curlOptions() + $curl;
+
+        return $handler($request, $options);
     }
 
     /**
