@@ -9,12 +9,15 @@ use App\Models\Service;
 use App\Services\Probing\ProbeTargetRefused;
 use App\Services\Probing\ProbeTargets;
 use App\ValueObjects\ProbeResult;
+use Closure;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\TransferStats;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
-use Psr\Http\Message\UriInterface;
+use Psr\Http\Message\RequestInterface;
 use Throwable;
 
 class HttpProbe
@@ -97,20 +100,13 @@ class HttpProbe
 
         $responses = Http::pool(fn (Pool $pool): array => $services
             ->filter(fn (Service $service): bool => isset($targets[$service->id]))
-            ->map(function (Service $service) use ($pool, $timings, $targets) {
+            ->map(function (Service $service) use ($pool, $timings) {
                 $request = $pool
                     ->as((string) $service->id)
                     ->timeout($service->timeout_seconds)
                     ->withHeaders($this->headersFor($service))
+                    ->withMiddleware($this->pinEveryHop())
                     ->withOptions([
-                        'curl' => $targets[$service->id]->curlOptions(),
-                        // Every hop is checked before it is requested, so a public URL
-                        // cannot redirect the probe onto the box's own network.
-                        'allow_redirects' => [
-                            'on_redirect' => function (mixed $request, mixed $response, UriInterface $uri): void {
-                                $this->targets->for((string) $uri);
-                            },
-                        ],
                         // Summed, not replaced: this fires once per hop, and three of the
                         // production services redirect to a login page (STAT-30).
                         'on_stats' => function (TransferStats $stats) use ($timings, $service): void {
@@ -133,6 +129,36 @@ class HttpProbe
         }
 
         return $results;
+    }
+
+    /**
+     * Sits below Guzzle's redirect handling, so it runs for the first request and again for
+     * every hop: each one is checked and its connection pinned to the address that passed.
+     * Checking a hop without pinning it would let curl resolve the new host or port again
+     * after the check, and a zero-TTL name could answer public then private (STAT-66).
+     */
+    private function pinEveryHop(): Closure
+    {
+        return fn (callable $handler): Closure => fn (RequestInterface $request, array $options): PromiseInterface => $this->sendPinned($handler, $request, $options);
+    }
+
+    /**
+     * @param  callable(RequestInterface, array<mixed>): PromiseInterface  $handler
+     * @param  array<mixed>  $options
+     */
+    private function sendPinned(callable $handler, RequestInterface $request, array $options): PromiseInterface
+    {
+        try {
+            $target = $this->targets->for((string) $request->getUri());
+        } catch (ProbeTargetRefused $exception) {
+            return Create::rejectionFor($exception);
+        }
+
+        $curl = is_array($options['curl'] ?? null) ? $options['curl'] : [];
+        unset($curl[CURLOPT_RESOLVE]);
+        $options['curl'] = $target->curlOptions() + $curl;
+
+        return $handler($request, $options);
     }
 
     /**
