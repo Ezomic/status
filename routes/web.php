@@ -17,24 +17,28 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
     Route::get('services', [ServiceController::class, 'index'])->name('services.index');
-    Route::post('services', [ServiceController::class, 'store'])->name('services.store');
     Route::get('services/{service}', [ServiceController::class, 'show'])->name('services.show');
-    Route::put('services/{service}', [ServiceController::class, 'update'])->name('services.update');
-    Route::delete('services/{service}', [ServiceController::class, 'destroy'])->name('services.destroy');
 
     Route::get('reports', [ReportController::class, 'index'])->name('reports.index');
 
     Route::get('maintenance', [MaintenanceWindowController::class, 'index'])->name('maintenance.index');
-    Route::post('maintenance', [MaintenanceWindowController::class, 'store'])->name('maintenance.store');
-    Route::delete('maintenance/{window}', [MaintenanceWindowController::class, 'destroy'])->name('maintenance.destroy');
+
+    Route::middleware('can:admin')->group(function () {
+        Route::post('services', [ServiceController::class, 'store'])->name('services.store');
+        Route::put('services/{service}', [ServiceController::class, 'update'])->name('services.update');
+        Route::delete('services/{service}', [ServiceController::class, 'destroy'])->name('services.destroy');
+
+        Route::post('maintenance', [MaintenanceWindowController::class, 'store'])->name('maintenance.store');
+        Route::delete('maintenance/{window}', [MaintenanceWindowController::class, 'destroy'])->name('maintenance.destroy');
+    });
 
     Route::get('incidents', [IncidentController::class, 'index'])->name('incidents.index');
     Route::get('incidents/{incident}', [IncidentController::class, 'show'])->name('incidents.show');
     Route::post('incidents/{incident}/acknowledge', [IncidentUpdateController::class, 'acknowledge'])->name('incidents.acknowledge');
 
     Route::post('incidents/{incident}/updates', [IncidentUpdateController::class, 'store'])->name('incident-updates.store');
-    Route::put('incident-updates/{update}', [IncidentUpdateController::class, 'update'])->name('incident-updates.update');
-    Route::delete('incident-updates/{update}', [IncidentUpdateController::class, 'destroy'])->name('incident-updates.destroy');
+    Route::put('incident-updates/{update}', [IncidentUpdateController::class, 'update'])->name('incident-updates.update')->middleware('can:update,update');
+    Route::delete('incident-updates/{update}', [IncidentUpdateController::class, 'destroy'])->name('incident-updates.destroy')->middleware('can:delete,update');
 });
 
 require __DIR__.'/settings.php';

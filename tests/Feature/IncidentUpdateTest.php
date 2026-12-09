@@ -66,7 +66,7 @@ it('requires a body', function () {
 });
 
 it('edits and unpublishes an update', function () {
-    $update = IncidentUpdate::factory()->for($this->incident)->published()->create();
+    $update = IncidentUpdate::factory()->for($this->incident)->published()->create(['user_id' => $this->user->id]);
 
     $this->actingAs($this->user)
         ->put(route('incident-updates.update', $update), ['body' => 'Corrected wording', 'is_published' => false])
@@ -77,9 +77,50 @@ it('edits and unpublishes an update', function () {
 });
 
 it('deletes an update', function () {
-    $update = IncidentUpdate::factory()->for($this->incident)->create();
+    $update = IncidentUpdate::factory()->for($this->incident)->create(['user_id' => $this->user->id]);
 
     $this->actingAs($this->user)->delete(route('incident-updates.destroy', $update));
+
+    expect(IncidentUpdate::count())->toBe(0);
+});
+
+it('does not let a non-admin edit or delete someone else\'s update', function () {
+    $update = IncidentUpdate::factory()->for($this->incident)->published()->create([
+        'user_id' => User::factory()->create()->id,
+        'body' => 'Original',
+    ]);
+
+    $this->actingAs($this->user)
+        ->put(route('incident-updates.update', $update), ['body' => 'Rewritten', 'is_published' => true])
+        ->assertForbidden();
+    $this->actingAs($this->user)
+        ->delete(route('incident-updates.destroy', $update))
+        ->assertForbidden();
+
+    expect($update->refresh()->body)->toBe('Original');
+});
+
+it('does not let a non-admin edit an update whose author is gone', function () {
+    $update = IncidentUpdate::factory()->for($this->incident)->create(['user_id' => null]);
+
+    $this->actingAs($this->user)
+        ->delete(route('incident-updates.destroy', $update))
+        ->assertForbidden();
+
+    expect(IncidentUpdate::count())->toBe(1);
+});
+
+it('lets an admin edit and delete anyone\'s update', function () {
+    $admin = User::factory()->admin()->create();
+    $update = IncidentUpdate::factory()->for($this->incident)->create(['user_id' => $this->user->id]);
+
+    $this->actingAs($admin)
+        ->put(route('incident-updates.update', $update), ['body' => 'Corrected by an admin', 'is_published' => true])
+        ->assertRedirect(route('incidents.show', $this->incident));
+
+    expect($update->refresh()->body)->toBe('Corrected by an admin');
+
+    $this->actingAs($admin)->delete(route('incident-updates.destroy', $update))->assertRedirect();
 
     expect(IncidentUpdate::count())->toBe(0);
 });
