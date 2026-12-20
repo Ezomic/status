@@ -141,4 +141,4 @@ jobs:
         run: php artisan migrate:fresh --force
 
       - name: Tests
-        run: php artisan test --configuration=phpunit.pgsql.xml
+        run: vendor/bin/pest --configuration=phpunit.pgsql.xml
