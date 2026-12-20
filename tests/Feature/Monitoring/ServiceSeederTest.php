@@ -42,6 +42,17 @@ it('seeds the password vault as a non-public check', function () {
         ->and($vault->is_active)->toBeTrue();
 });
 
+it('seeds the git server as a non-public check on its health body', function () {
+    seedServices();
+
+    $git = Service::query()->where('url', 'https://git.thijssensoftware.nl/api/healthz')->sole();
+
+    expect($git->name)->toBe('Git (Forgejo)')
+        ->and($git->is_public)->toBeFalse()
+        ->and($git->expected_body)->toBe('"status": "pass"')
+        ->and($git->is_active)->toBeTrue();
+});
+
 it('is idempotent, so re-seeding does not duplicate services', function () {
     seedServices();
     $first = Service::query()->count();
