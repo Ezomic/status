@@ -30,6 +30,14 @@ class ServiceSeeder extends Seeder
         ['name' => 'OB Weekregistratie', 'url' => 'https://obw.thijssensoftware.nl'],
         ['name' => 'Tempo', 'url' => 'https://tempo.thijssensoftware.nl', 'is_public' => true],
         ['name' => 'Vault', 'url' => 'https://vault.thijssensoftware.nl/alive', 'is_public' => false],
+        // Forgejo on dev-apps (INFRA-100). Its health endpoint checks the database and the
+        // cache, and answers 200 with "status": "fail" when one is down, hence the body check.
+        [
+            'name' => 'Git (Forgejo)',
+            'url' => 'https://git.thijssensoftware.nl/api/healthz',
+            'expected_body' => '"status": "pass"',
+            'is_public' => false,
+        ],
         // Tempo's Garmin sidecar fails independently of the web app: when it stops,
         // tempo.thijssensoftware.nl keeps answering 200 while every sync fails. It is
         // bound to loopback by design, so this is only reachable from the droplet and
