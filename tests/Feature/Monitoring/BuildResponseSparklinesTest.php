@@ -114,3 +114,37 @@ it('caches the payload so a second call issues no query', function () {
     expect($action->handle()[$service->id])->toBe([120])
         ->and($queries)->toBe(0);
 });
+
+it('buckets checks into the same hour keys on every driver', function () {
+    $service = Service::factory()->create();
+    $now = CarbonImmutable::parse('2026-08-06 01:30:00');
+    CarbonImmutable::setTestNow($now);
+
+    // Either side of midnight, and both edges of an hour, so a bucket that drifted
+    // a second or sorted as text in the wrong order would show.
+    foreach (['2026-08-05 23:00:00', '2026-08-05 23:59:59', '2026-08-06 00:00:00', '2026-08-06 01:15:00'] as $at) {
+        Check::factory()->for($service)->create(['response_time_ms' => 100, 'status_code' => 200, 'checked_at' => $at]);
+    }
+
+    $hours = DB::table('checks')
+        ->selectRaw(BuildResponseSparklines::hourBucket(DB::connection()->getDriverName()).' as hour')
+        ->distinct()
+        ->orderBy('hour')
+        ->pluck('hour')
+        ->all();
+
+    expect($hours)->toBe(['2026-08-05 23', '2026-08-06 00', '2026-08-06 01']);
+});
+
+it('averages per hour in order across midnight', function () {
+    $service = Service::factory()->create();
+    $now = CarbonImmutable::parse('2026-08-06 01:30:00');
+    CarbonImmutable::setTestNow($now);
+
+    Check::factory()->for($service)->create(['response_time_ms' => 100, 'status_code' => 200, 'checked_at' => '2026-08-05 23:10:00']);
+    Check::factory()->for($service)->create(['response_time_ms' => 300, 'status_code' => 200, 'checked_at' => '2026-08-05 23:59:59']);
+    Check::factory()->for($service)->create(['response_time_ms' => 500, 'status_code' => 200, 'checked_at' => '2026-08-06 00:00:00']);
+    Check::factory()->for($service)->create(['response_time_ms' => 700, 'status_code' => 200, 'checked_at' => '2026-08-06 01:15:00']);
+
+    expect(app(BuildResponseSparklines::class)->handle()[$service->id])->toBe([200, 500, 700]);
+});
