@@ -7,6 +7,7 @@ namespace App\Actions\Monitoring;
 use App\Models\Check;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class BuildResponseSparklines
 {
@@ -18,8 +19,7 @@ class BuildResponseSparklines
      * every page load, roughly 13,000 models at a dozen services on a 60 second
      * interval. Grouping by the hour caps it at 24 rows per service.
      *
-     * Bucketing by substr() rather than strftime() keeps this portable; the strip
-     * query next to it already relies on date().
+     * Each bucket is keyed 'YYYY-MM-DD HH' on every driver, see hourBucket().
      *
      * @return array<int, list<int>> keyed by service id
      */
@@ -36,7 +36,7 @@ class BuildResponseSparklines
         // fast request.
         $rows = Check::query()
             ->selectRaw('service_id')
-            ->selectRaw('substr(checked_at, 1, 13) as hour')
+            ->selectRaw(self::hourBucket(DB::connection()->getDriverName()).' as hour')
             ->selectRaw('avg(response_time_ms) as average_ms')
             ->where('checked_at', '>=', CarbonImmutable::now()->subDay())
             ->whereNotNull('status_code')
@@ -53,6 +53,25 @@ class BuildResponseSparklines
         }
 
         return $series;
+    }
+
+    /**
+     * SQL that truncates checked_at to its hour as the string 'YYYY-MM-DD HH'.
+     *
+     * SQLite stores the timestamp as text, so the first 13 characters are the hour.
+     * PostgreSQL stores a real timestamp, where substr() does not exist, so it is
+     * formatted instead. Both produce the same key, which keeps the ordering by hour
+     * identical across drivers.
+     *
+     * @return literal-string
+     */
+    public static function hourBucket(string $driver): string
+    {
+        return match ($driver) {
+            'pgsql' => "to_char(checked_at, 'YYYY-MM-DD HH24')",
+            'mysql', 'mariadb' => "date_format(checked_at, '%Y-%m-%d %H')",
+            default => 'substr(checked_at, 1, 13)',
+        };
     }
 
     /** avg() comes back as a float or a numeric string depending on the driver. */
