@@ -9,7 +9,7 @@ export type PortalSection = {
 
 /**
  * ID doesn't say which apps are still in development, but their address does:
- * those run at <app>.dev.thijssensoftware.nl, or on someone's own machine.
+ * those run at <app>.dev.<domain>, or on someone's own machine.
  */
 export function isInDevelopment(app: PortalApp): boolean {
     let host: string;
