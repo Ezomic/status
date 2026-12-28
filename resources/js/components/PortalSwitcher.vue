@@ -1,55 +1,73 @@
 <script setup lang="ts">
 import { usePage } from '@inertiajs/vue3';
-import { LayoutGrid } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { LayoutGrid, Search } from '@lucide/vue';
+import { computed, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { Button } from '@/components/ui/button';
 import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
-} from '@/components/ui/dialog';
+    Popover,
+    PopoverContent,
+    PopoverTrigger,
+} from '@/components/ui/popover';
 import {
     Tooltip,
     TooltipContent,
     TooltipProvider,
     TooltipTrigger,
 } from '@/components/ui/tooltip';
-import type { PortalApp, PortalCategory } from '@/types';
+import { portalSections } from '@/lib/portalSections';
+import type { PortalSection } from '@/lib/portalSections';
 
 const page = usePage();
 
 const open = ref(false);
+const query = ref('');
+const list = ref<HTMLElement | null>(null);
 
-const apps = computed<PortalApp[]>(() => page.props.portalApps ?? []);
-
-const categories = computed<PortalCategory[]>(
-    () => page.props.portalCategories ?? [],
-);
-
-// The main apps render label-less first, then each category as its own
-// labeled section. Empty sections are dropped so no stray heading shows.
 const sections = computed(() =>
-    [
-        { key: '__main__', label: null as string | null, apps: apps.value },
-        ...categories.value.map((group) => ({
-            key: group.category,
-            label: group.category,
-            apps: group.apps,
-        })),
-    ].filter((section) => section.apps.length > 0),
+    portalSections(
+        page.props.portalApps ?? [],
+        page.props.portalCategories ?? [],
+        query.value,
+    ),
 );
+
+watch(open, (isOpen) => {
+    if (isOpen) {
+        query.value = '';
+    }
+});
+
+function sectionLabel(section: PortalSection): string {
+    if (section.kind === 'category') {
+        return section.label ?? '';
+    }
+
+    return section.kind === 'live' ? 'Live' : 'In development';
+}
+
+// Typing a name and pressing Enter opens the first match.
+function openFirstMatch(): void {
+    if (query.value.trim() !== '') {
+        list.value?.querySelector<HTMLAnchorElement>('a[href]')?.click();
+    }
+}
+
+// On a touch screen, focusing the search field would bring up the keyboard
+// over the apps.
+function onOpenAutoFocus(event: Event): void {
+    if (window.matchMedia('(pointer: coarse)').matches) {
+        event.preventDefault();
+    }
+}
 </script>
 
 <template>
-    <Dialog v-model:open="open">
+    <Popover v-model:open="open">
         <TooltipProvider :delay-duration="0">
             <Tooltip>
                 <TooltipTrigger as-child>
-                    <DialogTrigger as-child>
+                    <PopoverTrigger as-child>
                         <Button
                             variant="ghost"
                             size="icon"
@@ -58,7 +76,7 @@ const sections = computed(() =>
                         >
                             <LayoutGrid class="size-4" />
                         </Button>
-                    </DialogTrigger>
+                    </PopoverTrigger>
                 </TooltipTrigger>
                 <TooltipContent>
                     <p>Switch app</p>
@@ -66,42 +84,67 @@ const sections = computed(() =>
             </Tooltip>
         </TooltipProvider>
 
-        <DialogContent class="sm:max-w-lg">
-            <DialogHeader>
-                <DialogTitle>Your apps</DialogTitle>
-                <DialogDescription>
-                    Jump to another Thijssensoftware app.
-                </DialogDescription>
-            </DialogHeader>
+        <PopoverContent
+            align="end"
+            :collision-padding="8"
+            aria-label="Your apps"
+            class="flex max-h-(--reka-popover-content-available-height) w-[26rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0"
+            data-test="portal-switcher"
+            @open-auto-focus="onOpenAutoFocus"
+        >
+            <label class="flex shrink-0 items-center gap-2 border-b px-3">
+                <Search class="size-4 shrink-0 text-muted-foreground" />
+                <input
+                    v-model="query"
+                    type="text"
+                    autocomplete="off"
+                    class="h-10 w-full bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
+                    placeholder="Search apps"
+                    aria-label="Search apps"
+                    @keydown.enter.prevent="openFirstMatch"
+                />
+            </label>
 
             <p
                 v-if="sections.length === 0"
                 class="py-8 text-center text-sm text-muted-foreground"
             >
-                No other apps available.
+                {{
+                    query.trim()
+                        ? 'No app with that name.'
+                        : 'No other apps available.'
+                }}
             </p>
 
-            <div v-else class="space-y-4">
-                <div v-for="section in sections" :key="section.key">
-                    <p
-                        v-if="section.label"
-                        class="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase"
+            <div
+                v-else
+                ref="list"
+                class="min-h-0 space-y-3 overflow-y-auto overscroll-contain p-2"
+            >
+                <section
+                    v-for="section in sections"
+                    :key="section.key"
+                    :aria-label="sectionLabel(section)"
+                >
+                    <h3
+                        class="px-2 py-1 text-xs font-medium text-muted-foreground"
                     >
-                        {{ section.label }}
-                    </p>
+                        {{ sectionLabel(section) }}
+                    </h3>
 
-                    <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    <div class="grid grid-cols-3 gap-1 sm:grid-cols-4">
                         <component
                             :is="app.current ? 'div' : 'a'"
                             v-for="app in section.apps"
                             :key="app.slug"
                             :href="app.current ? undefined : app.launch_url"
                             :aria-current="app.current ? 'page' : undefined"
-                            class="flex flex-col items-center gap-2 rounded-lg border border-border p-4 text-center transition-colors"
+                            :title="app.current ? 'You are here' : undefined"
+                            class="flex min-w-0 flex-col items-center gap-1.5 rounded-md p-2 text-center outline-none"
                             :class="
                                 app.current
-                                    ? 'cursor-default bg-muted/50'
-                                    : 'hover:border-primary/40 hover:bg-accent/60'
+                                    ? 'cursor-default bg-muted'
+                                    : 'hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring'
                             "
                         >
                             <AppIcon
@@ -109,19 +152,13 @@ const sections = computed(() =>
                                 :initials="app.initials"
                                 :accent="app.accent"
                             />
-                            <span class="text-sm font-medium">{{
+                            <span class="w-full truncate text-xs">{{
                                 app.name
                             }}</span>
-                            <span
-                                v-if="app.current"
-                                class="text-[11px] text-muted-foreground"
-                            >
-                                Current
-                            </span>
                         </component>
                     </div>
-                </div>
+                </section>
             </div>
-        </DialogContent>
-    </Dialog>
+        </PopoverContent>
+    </Popover>
 </template>
