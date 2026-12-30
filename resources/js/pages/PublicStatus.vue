@@ -105,7 +105,11 @@ const lastChecked = computed(() => {
     <div class="min-h-screen bg-background text-foreground">
         <div class="mx-auto w-full max-w-2xl px-6 py-14 sm:py-20">
             <header class="flex items-center gap-2.5">
-                <AppLogoIcon class="size-5 fill-current" />
+                <span
+                    class="flex size-7 items-center justify-center rounded-md bg-brand text-white"
+                >
+                    <AppLogoIcon class="size-5" />
+                </span>
                 <span class="text-sm font-semibold tracking-tight"
                     >Thijssensoftware Status</span
                 >

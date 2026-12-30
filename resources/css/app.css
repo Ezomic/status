@@ -29,6 +29,9 @@
     --color-primary: var(--primary);
     --color-primary-foreground: var(--primary-foreground);
 
+    /* The tile behind the logo, the same as in public/favicon.svg. */
+    --color-brand: #475569;
+
     --color-secondary: var(--secondary);
     --color-secondary-foreground: var(--secondary-foreground);
 
